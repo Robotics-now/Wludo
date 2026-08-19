@@ -1,0 +1,232 @@
+:root {
+  --bg: #0f1220;
+  --panel: #171a2b;
+  --panel-2: #1f2338;
+  --text: #f2f3f8;
+  --muted: #8b8fa8;
+  --accent: #6c5ce7;
+  --accent-2: #00d2a0;
+  --red: #ff4d5e;
+  --green: #2ecf6b;
+  --yellow: #ffc93c;
+  --blue: #4d7bff;
+  --radius: 16px;
+}
+
+body.light {
+  --bg: #f4f5fb;
+  --panel: #ffffff;
+  --panel-2: #f0f1fa;
+  --text: #1b1d2b;
+  --muted: #6b6f8a;
+  --accent: #6c5ce7;
+  --accent-2: #00a884;
+}
+body.light { background: radial-gradient(circle at 20% 0%, #eef0fb 0%, #f4f5fb 60%); }
+body.light .card,
+body.light .board-wrap { box-shadow: 0 20px 40px rgba(90,95,140,0.12); }
+body.light input,
+body.light .chip,
+body.light .turn-banner { border: 1px solid #e0e2f2; }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(circle at 20% 0%, #1c2038 0%, #0f1220 60%);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.screen { display: none; width: 100%; max-width: 480px; }
+.screen.active { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+
+.brand { text-align: center; }
+.brand h1 { font-size: 2rem; margin: 0 0 6px; letter-spacing: -0.02em; }
+.brand p { color: var(--muted); margin: 0; }
+
+.card {
+  background: var(--panel);
+  border: 1px solid #262b45;
+  border-radius: var(--radius);
+  padding: 24px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.35);
+}
+
+label { font-size: 0.8rem; color: var(--muted); }
+
+input {
+  background: var(--panel-2);
+  border: 1px solid #2b3050;
+  color: var(--text);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 1rem;
+  width: 100%;
+  outline: none;
+}
+input:focus { border-color: var(--accent); }
+
+.btn {
+  border: none;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform .08s ease, opacity .2s;
+}
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn.primary { background: linear-gradient(135deg, var(--accent), #8a7bff); color: white; }
+.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid #2b3050; }
+
+.lobby-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.divider { text-align: center; color: var(--muted); font-size: 0.8rem; }
+.error { color: var(--red); font-size: 0.85rem; min-height: 1em; }
+.hint { color: var(--muted); font-size: 0.85rem; text-align: center; }
+
+.party-code {
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-align: center;
+  background: var(--panel-2);
+  border-radius: 12px;
+  padding: 16px;
+  color: var(--accent-2);
+}
+
+.player-list { display: flex; flex-direction: column; gap: 8px; }
+.player-row {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--panel-2); border-radius: 10px; padding: 10px 12px;
+}
+.dot { width: 12px; height: 12px; border-radius: 50%; }
+.dot.red { background: var(--red); } .dot.green { background: var(--green); }
+.dot.yellow { background: var(--yellow); } .dot.blue { background: var(--blue); }
+
+/* GAME */
+#game.active { gap: 12px; max-width: 520px; }
+.game-top { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.turn-banner {
+  background: var(--panel); border-radius: 999px; padding: 8px 16px;
+  font-weight: 600; font-size: 0.9rem;
+}
+.party-code-small { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.15em; }
+
+.board-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: var(--panel);
+  border-radius: 20px;
+  padding: 8px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.4);
+}
+#board { width: 100%; height: 100%; display: block; }
+
+.game-bottom {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.player-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--panel-2); border-radius: 999px; padding: 6px 12px;
+  font-size: 0.8rem; opacity: 0.5;
+}
+.chip.active { opacity: 1; box-shadow: 0 0 0 2px var(--accent-2); }
+
+.dice-btn {
+  width: 76px; height: 76px; border-radius: 20px;
+  background: linear-gradient(135deg, var(--accent), #8a7bff);
+  border: none; cursor: pointer;
+  box-shadow: 0 10px 25px rgba(108,92,231,0.5);
+  transition: transform .1s;
+  display: flex; align-items: center; justify-content: center;
+  padding: 8px;
+}
+.dice-btn:active { transform: scale(0.92); }
+.dice-btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+#diceSvg { width: 100%; height: 100%; display: block; }
+#diceSvg.dice-spin { animation: dice-spin 0.5s ease-out; }
+@keyframes dice-spin {
+  0%   { transform: rotate(0deg) scale(1); }
+  40%  { transform: rotate(200deg) scale(1.08); }
+  70%  { transform: rotate(330deg) scale(1.04); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  background: var(--panel-2); color: var(--text); padding: 10px 18px;
+  border-radius: 10px; font-size: 0.85rem; opacity: 0; pointer-events: none;
+  transition: opacity .25s;
+}
+.toast.show { opacity: 1; }
+
+.token {
+  /* No transform transition here on purpose: the piece-jump animation drives
+     `transform` on every requestAnimationFrame tick, and a CSS transition on
+     the same property fights it -- looks fine on touch (lower fps masks it)
+     but visibly janky on desktop at higher refresh rates. */
+}
+.token.movable { filter: drop-shadow(0 0 4px white); }
+.token.movable circle:first-child,
+.token.movable .movable-ring { animation: none; }
+.token.clickable { cursor: pointer; }
+.movable-ring {
+  animation: pulse-ring 1s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@keyframes pulse-ring {
+  0%   { opacity: 0.9; transform: scale(1); }
+  50%  { opacity: 0.25; transform: scale(1.35); }
+  100% { opacity: 0.9; transform: scale(1); }
+}
+
+.top-controls {
+  position: fixed; top: 16px; right: 16px;
+  display: flex; gap: 8px; z-index: 20;
+}
+.icon-btn {
+  width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid #2b3050; background: var(--panel);
+  color: var(--text); font-size: 1.1rem; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.icon-btn:active { transform: scale(0.94); }
+
+.overlay {
+  display: none;
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+  align-items: center; justify-content: center; z-index: 30;
+  padding: 16px;
+}
+.overlay.show { display: flex; }
+.podium-card {
+  background: var(--panel); border-radius: var(--radius);
+  padding: 28px; width: 100%; max-width: 380px; text-align: center;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.4);
+}
+.podium-card h2 { margin-top: 0; }
+.podium-list { display: flex; flex-direction: column; gap: 10px; margin: 18px 0; }
+.podium-row {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--panel-2); border-radius: 10px; padding: 10px 14px;
+  font-weight: 600;
+}
+.podium-medal { font-size: 1.3rem; }

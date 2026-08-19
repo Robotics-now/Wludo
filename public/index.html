@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Family Ludo</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+  <div class="top-controls">
+    <button id="themeToggle" class="icon-btn" title="Toggle light/dark mode">🌙</button>
+    <button id="muteToggle" class="icon-btn" title="Mute sound">🔊</button>
+  </div>
+
+  <!-- LOBBY -->
+  <section id="lobby" class="screen active">
+    <div class="brand">
+      <h1>Family Ludo</h1>
+      <p>Unlimited private games. Just share a party code.</p>
+    </div>
+
+    <div class="card">
+      <label>Your name</label>
+      <input id="nameInput" maxlength="20" placeholder="Enter your name" />
+
+      <div class="lobby-actions">
+        <button id="createBtn" class="btn primary">Create Party</button>
+        <div class="divider">or</div>
+        <input id="codeInput" maxlength="5" placeholder="PARTY CODE" style="text-transform:uppercase" />
+        <button id="joinBtn" class="btn secondary">Join Party</button>
+      </div>
+      <p id="lobbyError" class="error"></p>
+    </div>
+  </section>
+
+  <!-- WAITING ROOM -->
+  <section id="waiting" class="screen">
+    <div class="card">
+      <h2>Party Code</h2>
+      <div id="partyCode" class="party-code"></div>
+      <p class="hint">Share this code with up to 3 family members</p>
+      <div id="playerList" class="player-list"></div>
+      <button id="startBtn" class="btn primary" disabled>Start Game</button>
+      <p class="hint" id="startHint">Need at least 2 players</p>
+    </div>
+  </section>
+
+  <!-- GAME -->
+  <section id="game" class="screen">
+    <div class="game-top">
+      <div id="turnBanner" class="turn-banner"></div>
+      <div id="partyCodeSmall" class="party-code-small"></div>
+    </div>
+
+    <div class="board-wrap">
+      <svg id="board" viewBox="0 0 15 15"></svg>
+    </div>
+
+    <div class="game-bottom">
+      <div id="playerChips" class="player-chips"></div>
+      <button id="diceBtn" class="dice-btn">
+        <svg id="diceSvg" viewBox="0 0 100 100"></svg>
+      </button>
+    </div>
+  </section>
+
+  <!-- GAME OVER / PODIUM -->
+  <div id="podiumOverlay" class="overlay">
+    <div class="podium-card">
+      <h2>🏆 Game Over</h2>
+      <div id="podiumList" class="podium-list"></div>
+      <button id="newGameBtn" class="btn primary">Start New Game</button>
+      <p id="podiumWaitHint" class="hint">Waiting for the party leader to start a new game…</p>
+      <button id="podiumCloseBtn" class="btn secondary">Close</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/sound.js"></script>
+  <script src="/js/board.js"></script>
+  <script src="/js/game.js"></script>
+</body>
+</html>

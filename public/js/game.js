@@ -1,0 +1,292 @@
+const socket = io();
+
+let myPlayer = null;
+let currentRoom = null;
+let lastDice = null;
+let lastRolledFace = null; // remembered so the die shows the last roll instead of going blank between turns
+let lastTurnColor = null;
+let prevTokens = null;
+let activeAnim = null; // { color, idx } of the one token currently mid-jump, if any
+
+const screens = { lobby: byId('lobby'), waiting: byId('waiting'), game: byId('game') };
+function byId(id) { return document.getElementById(id); }
+function showScreen(name) {
+  Object.values(screens).forEach(s => s.classList.remove('active'));
+  screens[name].classList.add('active');
+}
+function toast(msg) {
+  const t = byId('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ---------- THEME + SOUND TOGGLES ----------
+const themeToggle = byId('themeToggle');
+const muteToggle = byId('muteToggle');
+
+function applyTheme(light) {
+  document.body.classList.toggle('light', light);
+  themeToggle.textContent = light ? '☀️' : '🌙';
+  localStorage.setItem('ludo-theme', light ? 'light' : 'dark');
+}
+applyTheme(localStorage.getItem('ludo-theme') === 'light');
+themeToggle.onclick = () => applyTheme(!document.body.classList.contains('light'));
+
+function applyMute(muted) {
+  Sound.setMuted(muted);
+  muteToggle.textContent = muted ? '🔇' : '🔊';
+  localStorage.setItem('ludo-muted', muted ? '1' : '0');
+}
+applyMute(localStorage.getItem('ludo-muted') === '1');
+muteToggle.onclick = () => applyMute(!Sound.isMuted());
+
+// ---------- PODIUM ----------
+const MEDALS = ['🥇', '🥈', '🥉', '🎖️'];
+function showPodium(placements) {
+  const list = byId('podiumList');
+  list.innerHTML = '';
+  placements.forEach((color, i) => {
+    const p = currentRoom.players.find(pl => pl.color === color);
+    const row = document.createElement('div');
+    row.className = 'podium-row';
+    row.innerHTML = `<span class="podium-medal">${MEDALS[i] || '🏅'}</span> ${i + 1}. ${p ? p.name : color}${p?.id === myPlayer?.id ? ' (you)' : ''}`;
+    list.appendChild(row);
+  });
+
+  const isLeader = currentRoom.leaderId === myPlayer.id;
+  byId('newGameBtn').style.display = isLeader ? 'block' : 'none';
+  byId('podiumWaitHint').style.display = isLeader ? 'none' : 'block';
+
+  byId('podiumOverlay').classList.add('show');
+}
+byId('podiumCloseBtn').onclick = () => byId('podiumOverlay').classList.remove('show');
+
+byId('newGameBtn').onclick = () => {
+  socket.emit('new_game', { code: currentRoom.code }, (res) => {
+    if (!res.ok) toast(res.error);
+  });
+};
+
+
+// ---------- LOBBY ----------
+byId('createBtn').onclick = () => {
+  const name = byId('nameInput').value.trim() || 'Player';
+  socket.emit('create_room', { name }, (res) => {
+    if (!res.ok) return (byId('lobbyError').textContent = res.error);
+    myPlayer = res.you;
+    currentRoom = res.room;
+    enterWaitingRoom();
+  });
+};
+
+byId('joinBtn').onclick = () => {
+  const name = byId('nameInput').value.trim() || 'Player';
+  const code = byId('codeInput').value.trim().toUpperCase();
+  if (!code) return (byId('lobbyError').textContent = 'Enter a party code');
+  socket.emit('join_room', { code, name }, (res) => {
+    if (!res.ok) return (byId('lobbyError').textContent = res.error);
+    myPlayer = res.you;
+    currentRoom = res.room;
+    enterWaitingRoom();
+  });
+};
+
+function enterWaitingRoom() {
+  byId('lobbyError').textContent = '';
+  showScreen('waiting');
+  byId('partyCode').textContent = currentRoom.code;
+  renderPlayerList();
+}
+
+function renderPlayerList() {
+  const list = byId('playerList');
+  list.innerHTML = '';
+  currentRoom.players.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'player-row';
+    row.innerHTML = `<span class="dot ${p.color}"></span> ${p.name}${p.id === myPlayer.id ? ' (you)' : ''}${i === 0 ? ' 👑' : ''}`;
+    list.appendChild(row);
+  });
+
+  const isLeader = currentRoom.leaderId === myPlayer.id;
+  const startBtn = byId('startBtn');
+
+  if (!isLeader) {
+    startBtn.style.display = 'none';
+    byId('startHint').textContent = 'Waiting for the party leader to start the game…';
+    return;
+  }
+
+  startBtn.style.display = 'block';
+  startBtn.disabled = currentRoom.players.length < 2;
+  byId('startHint').textContent = currentRoom.players.length < 2
+    ? 'Need at least 2 players'
+    : `${currentRoom.players.length}/4 players — ready when you are`;
+}
+
+byId('startBtn').onclick = () => {
+  socket.emit('start_game', { code: currentRoom.code }, (res) => {
+    if (res && !res.ok) toast(res.error);
+  });
+};
+
+// ---------- SOCKET EVENTS ----------
+socket.on('room_update', (room) => {
+  currentRoom = room;
+  if (screens.waiting.classList.contains('active')) renderPlayerList();
+  if (screens.game.classList.contains('active')) renderGame();
+});
+
+socket.on('game_started', (room) => {
+  currentRoom = room;
+  const me = room.players.find(p => p.id === myPlayer.id);
+  if (me) myPlayer = me; // colors are reassigned at start (e.g. 2p -> red/yellow across the board)
+  byId('podiumOverlay').classList.remove('show'); // in case this is a restart from the podium
+  showScreen('game');
+  buildBoardSVG();
+  byId('partyCodeSmall').textContent = 'PARTY ' + room.code;
+  prevTokens = null;
+  activeAnim = null;
+  lastDice = null;
+  lastRolledFace = null;
+  lastTurnColor = null;
+  renderGame();
+});
+
+socket.on('game_error', (err) => toast(err.replace(/_/g, ' ')));
+
+socket.on('player_left', ({ name }) => toast(`${name} left the game`));
+
+socket.on('fx', ({ type }) => {
+  if (type === 'capture') Sound.capture();
+  if (type === 'home') Sound.tokenHome();
+});
+
+socket.on('game_over', ({ placements }) => {
+  Sound.win();
+  showPodium(placements);
+});
+
+// ---------- GAME SCREEN ----------
+function renderGame() {
+  const state = currentRoom.state;
+  if (!state) return;
+
+  renderChrome(state);
+  updateTokens(state);
+}
+
+function renderChrome(state) {
+  const turnPlayer = state.players[state.turn];
+  const isMyTurn = turnPlayer.id === myPlayer.id;
+  byId('turnBanner').textContent = isMyTurn ? "Your turn" : `${turnPlayer.name}'s turn`;
+  byId('turnBanner').style.color = isMyTurn ? '#00d2a0' : '';
+
+  if (lastTurnColor !== null && lastTurnColor !== turnPlayer.color && isMyTurn) {
+    Sound.turnChime();
+  }
+  lastTurnColor = turnPlayer.color;
+
+  if (state.dice && state.dice !== lastDice) {
+    Sound.diceResult(state.dice);
+  }
+  lastDice = state.dice;
+  if (state.dice) lastRolledFace = state.dice;
+
+  renderDiceFace(state.dice || lastRolledFace);
+  const diceBtn = byId('diceBtn');
+  diceBtn.disabled = !isMyTurn || state.rolledThisTurn;
+
+  renderChips(state);
+}
+
+function onTokenClickHandler(tokenIdx) {
+  Sound.move();
+  socket.emit('move_token', { code: currentRoom.code, tokenIdx });
+}
+
+// Diff the new token positions against what we last drew, and if exactly one
+// token advanced (the normal case each turn), animate it jumping to its new
+// spot. Hardened against getting stuck: non-animating tokens are always kept
+// up to date and clickable regardless of any in-flight animation, and a
+// watchdog guarantees the animation resolves even if something goes wrong,
+// so a slow click never freezes the whole board for everyone.
+function updateTokens(state) {
+  if (!prevTokens) {
+    prevTokens = deepCopyTokens(state.tokens);
+    renderTokens(state, myPlayer.color, onTokenClickHandler);
+    return;
+  }
+
+  let mover = null;
+  for (const color of Object.keys(state.tokens)) {
+    state.tokens[color].forEach((rel, idx) => {
+      const old = prevTokens[color]?.[idx];
+      if (old === undefined) return;
+      const advanced = rel !== -1 && (old === -1 || rel > old);
+      if (advanced) mover = { color, idx, from: old, to: rel };
+    });
+  }
+
+  if (!mover) {
+    // nothing new moved -- draw everything as-is (still skipping a token
+    // that's genuinely mid-animation from a previous update, if any)
+    prevTokens = deepCopyTokens(state.tokens);
+    renderTokens(state, myPlayer.color, onTokenClickHandler, activeAnim ? [activeAnim] : []);
+    return;
+  }
+
+  activeAnim = { color: mover.color, idx: mover.idx };
+  renderTokens(state, myPlayer.color, onTokenClickHandler, [activeAnim]);
+
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    if (activeAnim && activeAnim.color === mover.color && activeAnim.idx === mover.idx) {
+      activeAnim = null;
+    }
+    prevTokens = deepCopyTokens(currentRoom.state.tokens);
+    renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler);
+  };
+
+  try {
+    animateTokenMove(mover.color, mover.idx, mover.from, mover.to, finish);
+  } catch (e) {
+    console.error('Token animation failed, recovering:', e);
+    finish();
+  }
+  // Safety net: if the animation callback never fires for any reason, force
+  // the board back to a clickable, up-to-date state after a short delay.
+  setTimeout(finish, 1200);
+}
+
+function deepCopyTokens(tokens) {
+  const copy = {};
+  Object.entries(tokens).forEach(([color, arr]) => { copy[color] = arr.slice(); });
+  return copy;
+}
+
+function renderChips(state) {
+  const wrap = byId('playerChips');
+  wrap.innerHTML = '';
+  state.players.forEach((p, i) => {
+    const chip = document.createElement('div');
+    chip.className = 'chip' + (i === state.turn ? ' active' : '');
+    chip.innerHTML = `<span class="dot ${p.color}"></span> ${p.name}`;
+    wrap.appendChild(chip);
+  });
+}
+
+byId('diceBtn').onclick = () => {
+  Sound.diceRoll();
+  const svg = byId('diceSvg');
+  svg.classList.remove('dice-spin');
+  void svg.offsetWidth; // restart animation
+  svg.classList.add('dice-spin');
+  socket.emit('roll_dice', { code: currentRoom.code });
+};
+
+// draw an idle die immediately, before any game state exists
+renderDiceFace(null);
