@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const { COLORS, newGame, rollDice, moveToken } = require('./gameLogic');
+const { COLORS, newGame, rollDice, moveToken, skipWonPlayers } = require('./gameLogic');
 
 const app = express();
 const server = http.createServer(app);
@@ -46,7 +46,23 @@ io.on('connection', (socket) => {
   let joinedCode = null;
   let playerId = null;
 
-  socket.on('create_room', ({ name }, cb) => {
+  // Wrap every handler so a bug in one game action (bad state, a stray
+  // exception, etc.) can never crash the whole Node process and take down
+  // every room on the server -- it just gets logged and that one action fails.
+  function safe(handler) {
+    return (...args) => {
+      try {
+        handler(...args);
+      } catch (err) {
+        console.error('Socket handler error:', err);
+        const cb = args[args.length - 1];
+        if (typeof cb === 'function') cb({ ok: false, error: 'server_error' });
+        socket.emit('game_error', 'server_error');
+      }
+    };
+  }
+
+  socket.on('create_room', safe(({ name }, cb) => {
     const code = genCode();
     playerId = socket.id;
     const player = { id: playerId, name: name?.slice(0, 20) || 'Player', color: COLORS[0], socketId: socket.id };
@@ -55,9 +71,9 @@ io.on('connection', (socket) => {
     joinedCode = code;
     socket.join(code);
     cb({ ok: true, room: publicRoom(room), you: player });
-  });
+  }));
 
-  socket.on('join_room', ({ code, name }, cb) => {
+  socket.on('join_room', safe(({ code, name }, cb) => {
     code = (code || '').toUpperCase().trim();
     const room = rooms.get(code);
     if (!room) return cb({ ok: false, error: 'Room not found' });
@@ -74,9 +90,9 @@ io.on('connection', (socket) => {
 
     io.to(code).emit('room_update', publicRoom(room));
     cb({ ok: true, room: publicRoom(room), you: player });
-  });
+  }));
 
-  socket.on('start_game', ({ code }, cb) => {
+  socket.on('start_game', safe(({ code }, cb) => {
     const room = rooms.get(code);
     if (!room) return cb?.({ ok: false, error: 'Room not found' });
     if (room.players[0]?.id !== socket.id) return cb?.({ ok: false, error: 'Only the party leader can start the game' });
@@ -92,35 +108,38 @@ io.on('connection', (socket) => {
     room.state = newGame(room.players);
     io.to(code).emit('game_started', publicRoom(room));
     cb?.({ ok: true });
-  });
+  }));
 
-  socket.on('roll_dice', ({ code }) => {
+  socket.on('roll_dice', safe(({ code }) => {
     const room = rooms.get(code);
     if (!room || !room.state) return;
+    if (!room.state.players.some(p => p.id === socket.id)) return; // stale click after this player left
     const result = rollDice(room.state, socket.id);
     io.to(code).emit('room_update', publicRoom(room));
     if (result?.error) socket.emit('game_error', result.error);
-  });
+  }));
 
-  socket.on('move_token', ({ code, tokenIdx }) => {
+  socket.on('move_token', safe(({ code, tokenIdx }) => {
     const room = rooms.get(code);
     if (!room || !room.state) return;
+    if (!room.state.players.some(p => p.id === socket.id)) return; // stale click after this player left
     const result = moveToken(room.state, socket.id, tokenIdx);
     io.to(code).emit('room_update', publicRoom(room));
     if (result?.error) socket.emit('game_error', result.error);
     if (result?.captured) io.to(code).emit('fx', { type: 'capture' });
     if (result?.moved?.rel === 56) io.to(code).emit('fx', { type: 'home' });
 
-    const remaining = room.players.length - room.state.winners.length;
+    // Use state.players (the authoritative, always-in-sync list for the
+    // running game) rather than room.players for this count.
+    const remaining = room.state.players.length - room.state.winners.length;
     if (remaining <= 1) {
-      // last player standing takes the final placement automatically
-      const last = room.players.find(p => !room.state.winners.includes(p.color));
+      const last = room.state.players.find(p => !room.state.winners.includes(p.color));
       if (last && !room.state.winners.includes(last.color)) room.state.winners.push(last.color);
       io.to(code).emit('game_over', { placements: room.state.winners });
     }
-  });
+  }));
 
-  socket.on('new_game', ({ code }, cb) => {
+  socket.on('new_game', safe(({ code }, cb) => {
     const room = rooms.get(code);
     if (!room) return cb?.({ ok: false, error: 'Room not found' });
     if (room.players[0]?.id !== socket.id) return cb?.({ ok: false, error: 'Only the party leader can start a new game' });
@@ -133,10 +152,10 @@ io.on('connection', (socket) => {
     room.state = newGame(room.players);
     io.to(code).emit('game_started', publicRoom(room));
     cb?.({ ok: true });
-  });
+  }));
 
-  socket.on('leave_room', () => handleLeave());
-  socket.on('disconnect', () => handleLeave());
+  socket.on('leave_room', safe(() => handleLeave()));
+  socket.on('disconnect', safe(() => handleLeave()));
 
   function handleLeave() {
     if (!joinedCode) return;
@@ -183,6 +202,9 @@ io.on('connection', (socket) => {
         joinedCode = null;
         return;
       }
+
+      // Never leave the turn pointer sitting on someone who's already finished.
+      skipWonPlayers(room.state);
     }
 
     io.to(joinedCode).emit('player_left', { name: leavingName });
@@ -199,3 +221,8 @@ function state_resetTurn(state) {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`Ludo server running on port ${PORT}`));
+
+// Last line of defense: log and keep running instead of the whole server
+// (and every family member's game) going down over one bad edge case.
+process.on('uncaughtException', (err) => console.error('Uncaught exception (server kept running):', err));
+process.on('unhandledRejection', (err) => console.error('Unhandled rejection (server kept running):', err));

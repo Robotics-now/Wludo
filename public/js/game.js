@@ -21,6 +21,13 @@ function toast(msg) {
   setTimeout(() => t.classList.remove('show'), 2200);
 }
 
+// Play a sound effect defensively: if the Web Audio API throws for any
+// reason (autoplay quirks, browser limits, etc.), it must never block the
+// actual game action (emit) that triggered it.
+function playSound(fn) {
+  try { fn(); } catch (e) { console.error('Sound playback failed (ignored):', e); }
+}
+
 // ---------- THEME + SOUND TOGGLES ----------
 const themeToggle = byId('themeToggle');
 const muteToggle = byId('muteToggle');
@@ -34,7 +41,7 @@ applyTheme(localStorage.getItem('ludo-theme') === 'light');
 themeToggle.onclick = () => applyTheme(!document.body.classList.contains('light'));
 
 function applyMute(muted) {
-  Sound.setMuted(muted);
+  playSound(() => Sound.setMuted(muted));
   muteToggle.textContent = muted ? '🔇' : '🔊';
   localStorage.setItem('ludo-muted', muted ? '1' : '0');
 }
@@ -159,12 +166,12 @@ socket.on('game_error', (err) => toast(err.replace(/_/g, ' ')));
 socket.on('player_left', ({ name }) => toast(`${name} left the game`));
 
 socket.on('fx', ({ type }) => {
-  if (type === 'capture') Sound.capture();
-  if (type === 'home') Sound.tokenHome();
+  if (type === 'capture') playSound(() => Sound.capture());
+  if (type === 'home') playSound(() => Sound.tokenHome());
 });
 
 socket.on('game_over', ({ placements }) => {
-  Sound.win();
+  playSound(() => Sound.win());
   showPodium(placements);
 });
 
@@ -173,23 +180,41 @@ function renderGame() {
   const state = currentRoom.state;
   if (!state) return;
 
-  renderChrome(state);
-  updateTokens(state);
+  try {
+    renderChrome(state);
+    updateTokens(state);
+  } catch (e) {
+    console.error('renderGame failed, recovering with a clean re-render:', e);
+    // Self-heal: drop any stuck animation tracking and force a full,
+    // non-animated redraw so a single bad frame can't freeze the board.
+    activeAnim = null;
+    try {
+      renderTokens(state, myPlayer.color, onTokenClickHandler);
+    } catch (e2) {
+      console.error('Recovery re-render also failed:', e2);
+    }
+  }
 }
 
 function renderChrome(state) {
   const turnPlayer = state.players[state.turn];
+  if (!turnPlayer) {
+    // Defensive: an out-of-range turn index should never happen, but if it
+    // ever does, don't let it throw and freeze every future render.
+    console.error('Invalid turn index in game state:', state.turn, state.players);
+    return;
+  }
   const isMyTurn = turnPlayer.id === myPlayer.id;
   byId('turnBanner').textContent = isMyTurn ? "Your turn" : `${turnPlayer.name}'s turn`;
   byId('turnBanner').style.color = isMyTurn ? '#00d2a0' : '';
 
   if (lastTurnColor !== null && lastTurnColor !== turnPlayer.color && isMyTurn) {
-    Sound.turnChime();
+    playSound(() => Sound.turnChime());
   }
   lastTurnColor = turnPlayer.color;
 
   if (state.dice && state.dice !== lastDice) {
-    Sound.diceResult(state.dice);
+    playSound(() => Sound.diceResult(state.dice));
   }
   lastDice = state.dice;
   if (state.dice) lastRolledFace = state.dice;
@@ -202,8 +227,9 @@ function renderChrome(state) {
 }
 
 function onTokenClickHandler(tokenIdx) {
-  Sound.move();
+  // Emit first: a sound-playback hiccup must never prevent the actual move.
   socket.emit('move_token', { code: currentRoom.code, tokenIdx });
+  playSound(() => Sound.move());
 }
 
 // Diff the new token positions against what we last drew, and if exactly one
@@ -280,12 +306,13 @@ function renderChips(state) {
 }
 
 byId('diceBtn').onclick = () => {
-  Sound.diceRoll();
+  // Emit first: a sound-playback hiccup must never prevent the actual roll.
+  socket.emit('roll_dice', { code: currentRoom.code });
+  playSound(() => Sound.diceRoll());
   const svg = byId('diceSvg');
   svg.classList.remove('dice-spin');
   void svg.offsetWidth; // restart animation
   svg.classList.add('dice-spin');
-  socket.emit('roll_dice', { code: currentRoom.code });
 };
 
 // draw an idle die immediately, before any game state exists

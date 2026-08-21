@@ -153,7 +153,23 @@ function nextPlayer(state) {
   state.turn = i;
 }
 
+// Given a turn index that's already been positioned (e.g. after a player left
+// and indices shifted), nudge it forward if it happens to land on someone
+// who has already finished/won -- turns should never be handed to a player
+// who can no longer play. Bounded by array length so it can't infinite-loop
+// even if state is unexpectedly all-winners (callers should check for that
+// game-over case separately before calling this).
+function skipWonPlayers(state) {
+  const len = state.players.length;
+  if (len === 0) return;
+  for (let n = 0; n < len; n++) {
+    const p = state.players[state.turn];
+    if (p && !state.winners.includes(p.color)) return;
+    state.turn = (state.turn + 1) % len;
+  }
+}
+
 module.exports = {
   COLORS, START_OFFSET, SAFE_CELLS, TRACK_LEN, FINISH_REL,
-  newGame, rollDice, moveToken, getMovableTokens, currentColor
+  newGame, rollDice, moveToken, getMovableTokens, currentColor, skipWonPlayers
 };
