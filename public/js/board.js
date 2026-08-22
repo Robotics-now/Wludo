@@ -160,8 +160,14 @@ function renderTokens(state, myColor, onTokenClick, skip = []) {
   Object.entries(state.tokens).forEach(([color, tokens]) => {
     tokens.forEach((rel, idx) => {
       if (skipSet.has(`${color}-${idx}`)) return;
-      const [x, y] = tokenXY(color, rel, idx);
-      all.push({ color, idx, rel, x, y });
+      // One malformed token's position must never blank the whole board --
+      // skip just that token and keep drawing everyone else.
+      try {
+        const [x, y] = tokenXY(color, rel, idx);
+        all.push({ color, idx, rel, x, y });
+      } catch (e) {
+        console.error(`Skipping unrenderable token ${color}[${idx}] (rel=${rel}):`, e);
+      }
     });
   });
 
@@ -182,48 +188,54 @@ function renderTokens(state, myColor, onTokenClick, skip = []) {
   Object.values(groups).forEach(group => {
     const offsets = CLUSTER_OFFSETS[Math.min(group.length, 4)];
     group.forEach((t, i) => {
-      const [ox, oy] = offsets[i] || [0, 0];
-      const x = t.x + ox;
-      const y = t.y + oy;
-      const g = document.createElementNS(ns, 'g');
+      // Same principle here: one bad token in the loop should never take the
+      // rest of the board down with it.
+      try {
+        const [ox, oy] = offsets[i] || [0, 0];
+        const x = t.x + ox;
+        const y = t.y + oy;
+        const g = document.createElementNS(ns, 'g');
 
-      // Highlight legally movable pieces for whoever's turn it is (visible to
-      // everyone), but only the owning player can actually click to move them.
-      const isCurrentTurnColor = state.players[state.turn]?.color === t.color;
-      const isLegalMove = isCurrentTurnColor && state.movableTokens?.includes(t.idx);
-      const isClickable = isLegalMove && t.color === myColor;
+        // Highlight legally movable pieces for whoever's turn it is (visible to
+        // everyone), but only the owning player can actually click to move them.
+        const isCurrentTurnColor = state.players[state.turn]?.color === t.color;
+        const isLegalMove = isCurrentTurnColor && state.movableTokens?.includes(t.idx);
+        const isClickable = isLegalMove && t.color === myColor;
 
-      g.setAttribute('class', 'token' + (isLegalMove ? ' movable' : '') + (isClickable ? ' clickable' : ''));
-      g.setAttribute('transform', `translate(${x},${y})`);
+        g.setAttribute('class', 'token' + (isLegalMove ? ' movable' : '') + (isClickable ? ' clickable' : ''));
+        g.setAttribute('transform', `translate(${x},${y})`);
 
-      const scale = group.length > 1 ? 0.72 : 1;
+        const scale = group.length > 1 ? 0.72 : 1;
 
-      if (isLegalMove) {
-        const ring = document.createElementNS(ns, 'circle');
-        ring.setAttribute('r', 0.5 * scale);
-        ring.setAttribute('fill', 'none');
-        ring.setAttribute('stroke', '#ffffff');
-        ring.setAttribute('stroke-width', 0.05);
-        ring.setAttribute('class', 'movable-ring');
-        g.appendChild(ring);
+        if (isLegalMove) {
+          const ring = document.createElementNS(ns, 'circle');
+          ring.setAttribute('r', 0.5 * scale);
+          ring.setAttribute('fill', 'none');
+          ring.setAttribute('stroke', '#ffffff');
+          ring.setAttribute('stroke-width', 0.05);
+          ring.setAttribute('class', 'movable-ring');
+          g.appendChild(ring);
+        }
+
+        const circle = document.createElementNS(ns, 'circle');
+        circle.setAttribute('r', 0.38 * scale);
+        circle.setAttribute('fill', COLOR_HEX[t.color]);
+        circle.setAttribute('stroke', '#0f1220');
+        circle.setAttribute('stroke-width', 0.07 * scale);
+        g.appendChild(circle);
+
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('r', 0.14 * scale);
+        dot.setAttribute('fill', 'rgba(255,255,255,0.85)');
+        g.appendChild(dot);
+
+        if (isClickable) {
+          g.addEventListener('click', () => onTokenClick(t.idx));
+        }
+        layer.appendChild(g);
+      } catch (e) {
+        console.error(`Skipping token render for ${t.color}[${t.idx}]:`, e);
       }
-
-      const circle = document.createElementNS(ns, 'circle');
-      circle.setAttribute('r', 0.38 * scale);
-      circle.setAttribute('fill', COLOR_HEX[t.color]);
-      circle.setAttribute('stroke', '#0f1220');
-      circle.setAttribute('stroke-width', 0.07 * scale);
-      g.appendChild(circle);
-
-      const dot = document.createElementNS(ns, 'circle');
-      dot.setAttribute('r', 0.14 * scale);
-      dot.setAttribute('fill', 'rgba(255,255,255,0.85)');
-      g.appendChild(dot);
-
-      if (isClickable) {
-        g.addEventListener('click', () => onTokenClick(t.idx));
-      }
-      layer.appendChild(g);
     });
   });
 }

@@ -69,6 +69,19 @@ function showPodium(placements) {
 }
 byId('podiumCloseBtn').onclick = () => byId('podiumOverlay').classList.remove('show');
 
+// Ultimate safety net: periodically force a full, clean re-render while the
+// game screen is up. If literally anything managed to leave the board in a
+// bad state despite the guards above, this self-corrects within a few
+// seconds instead of requiring a manual restart.
+setInterval(() => {
+  if (!screens.game.classList.contains('active') || !currentRoom?.state) return;
+  try {
+    renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, activeAnim ? [activeAnim] : []);
+  } catch (e) {
+    console.error('Heartbeat re-render failed:', e);
+  }
+}, 4000);
+
 byId('newGameBtn').onclick = () => {
   socket.emit('new_game', { code: currentRoom.code }, (res) => {
     if (!res.ok) toast(res.error);
@@ -273,8 +286,24 @@ function updateTokens(state) {
     if (activeAnim && activeAnim.color === mover.color && activeAnim.idx === mover.idx) {
       activeAnim = null;
     }
+    // prevTokens is updated first (before the risky render call) so that even
+    // if the render below fails, the diff logic is already caught up and
+    // won't get stuck re-detecting the same stale "mover" forever.
     prevTokens = deepCopyTokens(currentRoom.state.tokens);
-    renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler);
+    // finish() can run from inside a requestAnimationFrame tick or the
+    // watchdog setTimeout -- a different call stack than renderGame()'s own
+    // try/catch, so it needs its own safety net or a failure here would
+    // silently leave the token layer blank with nothing left to retry it.
+    try {
+      renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler);
+    } catch (e) {
+      console.error('Token render failed inside animation completion, recovering:', e);
+      try {
+        renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, []);
+      } catch (e2) {
+        console.error('Recovery render also failed:', e2);
+      }
+    }
   };
 
   try {
