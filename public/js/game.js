@@ -6,7 +6,20 @@ let lastDice = null;
 let lastRolledFace = null; // remembered so the die shows the last roll instead of going blank between turns
 let lastTurnColor = null;
 let prevTokens = null;
-let activeAnim = null; // { color, idx } of the one token currently mid-jump, if any
+// Every currently-animating token lives in this Set (keyed "color-idx"), not
+// a single variable -- multiple tokens can legitimately be mid-jump at once
+// (e.g. an extra turn from a capture lets the same player move again almost
+// immediately), and a single shared variable let one animation's completion
+// clobber another's still-in-flight DOM element, permanently orphaning it.
+let activeAnimKeys = new Set();
+
+function animKey(color, idx) { return `${color}-${idx}`; }
+function currentSkipList() {
+  return Array.from(activeAnimKeys).map(key => {
+    const i = key.lastIndexOf('-');
+    return { color: key.slice(0, i), idx: Number(key.slice(i + 1)) };
+  });
+}
 
 const screens = { lobby: byId('lobby'), waiting: byId('waiting'), game: byId('game') };
 function byId(id) { return document.getElementById(id); }
@@ -76,7 +89,7 @@ byId('podiumCloseBtn').onclick = () => byId('podiumOverlay').classList.remove('s
 setInterval(() => {
   if (!screens.game.classList.contains('active') || !currentRoom?.state) return;
   try {
-    renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, activeAnim ? [activeAnim] : []);
+    renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, currentSkipList());
   } catch (e) {
     console.error('Heartbeat re-render failed:', e);
   }
@@ -167,7 +180,7 @@ socket.on('game_started', (room) => {
   buildBoardSVG();
   byId('partyCodeSmall').textContent = 'PARTY ' + room.code;
   prevTokens = null;
-  activeAnim = null;
+  activeAnimKeys.clear();
   lastDice = null;
   lastRolledFace = null;
   lastTurnColor = null;
@@ -200,7 +213,7 @@ function renderGame() {
     console.error('renderGame failed, recovering with a clean re-render:', e);
     // Self-heal: drop any stuck animation tracking and force a full,
     // non-animated redraw so a single bad frame can't freeze the board.
-    activeAnim = null;
+    activeAnimKeys.clear();
     try {
       renderTokens(state, myPlayer.color, onTokenClickHandler);
     } catch (e2) {
@@ -245,76 +258,78 @@ function onTokenClickHandler(tokenIdx) {
   playSound(() => Sound.move());
 }
 
-// Diff the new token positions against what we last drew, and if exactly one
-// token advanced (the normal case each turn), animate it jumping to its new
-// spot. Hardened against getting stuck: non-animating tokens are always kept
-// up to date and clickable regardless of any in-flight animation, and a
-// watchdog guarantees the animation resolves even if something goes wrong,
-// so a slow click never freezes the whole board for everyone.
+// Diff the new token positions against what we last drew, and animate every
+// token that advanced since then (usually just one, but an extra turn from a
+// capture can let the same player move again before the first jump finishes,
+// so more than one can legitimately be in flight at once). Every render call
+// -- whether from a fresh state update or one animation's own completion --
+// always skips the FULL current set of in-flight tokens, so one animation
+// finishing can never wipe out another one that's still playing.
 function updateTokens(state) {
   if (!prevTokens) {
     prevTokens = deepCopyTokens(state.tokens);
-    renderTokens(state, myPlayer.color, onTokenClickHandler);
+    renderTokens(state, myPlayer.color, onTokenClickHandler, currentSkipList());
     return;
   }
 
-  let mover = null;
+  const movers = [];
   for (const color of Object.keys(state.tokens)) {
     state.tokens[color].forEach((rel, idx) => {
+      const key = animKey(color, idx);
+      if (activeAnimKeys.has(key)) return; // already animating this one -- don't restart it
       const old = prevTokens[color]?.[idx];
       if (old === undefined) return;
       const advanced = rel !== -1 && (old === -1 || rel > old);
-      if (advanced) mover = { color, idx, from: old, to: rel };
+      if (advanced) movers.push({ color, idx, from: old, to: rel, key });
     });
   }
 
-  if (!mover) {
-    // nothing new moved -- draw everything as-is (still skipping a token
-    // that's genuinely mid-animation from a previous update, if any)
+  if (movers.length === 0) {
     prevTokens = deepCopyTokens(state.tokens);
-    renderTokens(state, myPlayer.color, onTokenClickHandler, activeAnim ? [activeAnim] : []);
+    renderTokens(state, myPlayer.color, onTokenClickHandler, currentSkipList());
     return;
   }
 
-  activeAnim = { color: mover.color, idx: mover.idx };
-  renderTokens(state, myPlayer.color, onTokenClickHandler, [activeAnim]);
+  movers.forEach(m => activeAnimKeys.add(m.key));
+  renderTokens(state, myPlayer.color, onTokenClickHandler, currentSkipList());
 
-  let settled = false;
-  const finish = () => {
-    if (settled) return;
-    settled = true;
-    if (activeAnim && activeAnim.color === mover.color && activeAnim.idx === mover.idx) {
-      activeAnim = null;
-    }
-    // prevTokens is updated first (before the risky render call) so that even
-    // if the render below fails, the diff logic is already caught up and
-    // won't get stuck re-detecting the same stale "mover" forever.
-    prevTokens = deepCopyTokens(currentRoom.state.tokens);
-    // finish() can run from inside a requestAnimationFrame tick or the
-    // watchdog setTimeout -- a different call stack than renderGame()'s own
-    // try/catch, so it needs its own safety net or a failure here would
-    // silently leave the token layer blank with nothing left to retry it.
-    try {
-      renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler);
-    } catch (e) {
-      console.error('Token render failed inside animation completion, recovering:', e);
+  movers.forEach(m => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      activeAnimKeys.delete(m.key);
+      // prevTokens is updated first (before the risky render call) so that
+      // even if the render below fails, the diff logic is already caught up
+      // and won't get stuck re-detecting the same stale mover forever.
+      prevTokens = deepCopyTokens(currentRoom.state.tokens);
+      // finish() can run from inside a requestAnimationFrame tick or the
+      // watchdog setTimeout -- a different call stack than renderGame()'s own
+      // try/catch, so it needs its own safety net. Crucially, this render
+      // still passes the CURRENT skip list (any other tokens still mid-jump),
+      // so finishing one animation can never erase another one in progress.
       try {
-        renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, []);
-      } catch (e2) {
-        console.error('Recovery render also failed:', e2);
+        renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, currentSkipList());
+      } catch (e) {
+        console.error('Token render failed inside animation completion, recovering:', e);
+        try {
+          renderTokens(currentRoom.state, myPlayer.color, onTokenClickHandler, currentSkipList());
+        } catch (e2) {
+          console.error('Recovery render also failed:', e2);
+        }
       }
-    }
-  };
+    };
 
-  try {
-    animateTokenMove(mover.color, mover.idx, mover.from, mover.to, finish);
-  } catch (e) {
-    console.error('Token animation failed, recovering:', e);
-    finish();
-  }
-  // Safety net: if the animation callback never fires for any reason, force
-  // the board back to a clickable, up-to-date state after a short delay.
-  setTimeout(finish, 1200);
+    try {
+      animateTokenMove(m.color, m.idx, m.from, m.to, finish);
+    } catch (e) {
+      console.error('Token animation failed to start, recovering:', e);
+      finish();
+    }
+    // Safety net: if this animation's callback never fires for any reason,
+    // force it to resolve after a short delay so it can't stay stuck.
+    setTimeout(finish, 1200);
+  });
 }
 
 function deepCopyTokens(tokens) {

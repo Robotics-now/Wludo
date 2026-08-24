@@ -146,6 +146,15 @@ function buildBoardSVG() {
   // token layer (populated separately)
   const tokenLayer = el('g', { id: 'tokenLayer' });
   svg.appendChild(tokenLayer);
+
+  // Animating tokens live in their own layer, on top of the static one, and
+  // are NEVER touched by renderTokens' clear-and-redraw -- only the specific
+  // animation that owns an element removes it (when that jump finishes).
+  // Without this separation, any unrelated render (a new mover, a dice-roll
+  // update, the heartbeat) would wipe out a still-in-flight animation's DOM
+  // node purely because it happened to live in the same cleared layer.
+  const animLayer = el('g', { id: 'animLayer' });
+  svg.appendChild(animLayer);
 }
 
 function renderTokens(state, myColor, onTokenClick, skip = []) {
@@ -243,7 +252,11 @@ function renderTokens(state, myColor, onTokenClick, skip = []) {
 // Animate a token jumping in one arc directly from fromRel to toRel
 // (start position to final position), instead of hopping tile by tile.
 function animateTokenMove(color, idx, fromRel, toRel, onDone) {
-  const layer = document.getElementById('tokenLayer');
+  // Uses its own dedicated layer (see buildBoardSVG), never #tokenLayer --
+  // that layer gets fully cleared on every static redraw, which would
+  // destroy this element out from under an in-flight animation the instant
+  // any unrelated render happened (a new mover, a dice roll, the heartbeat).
+  const layer = document.getElementById('animLayer');
   if (!layer || typeof onDone !== 'function') { if (onDone) onDone(); return; }
   if (fromRel === toRel) { onDone(); return; } // nothing to animate, resolve immediately
   const ns = 'http://www.w3.org/2000/svg';
