@@ -122,11 +122,18 @@ function moveToken(state, playerId, tokenIdx) {
 
   // Win check for this color
   const allHome = state.tokens[color].every(r => r === FINISH_REL);
+  let justWon = false;
   if (allHome && !state.winners.includes(color)) {
     state.winners.push(color);
+    justWon = true;
   }
 
-  const gotExtraTurn = dice === 6 || captured !== null || rel === FINISH_REL;
+  // A 6 grants another roll. Reaching FINISH_REL normally grants a bonus
+  // turn too (a common house rule) -- but NOT if that was the player's last
+  // token and they just won: the game is over for them, so the turn must
+  // always pass to someone else regardless of dice/capture/finish, rather
+  // than looping back to a player who has nothing left to do.
+  const gotExtraTurn = !justWon && (dice === 6 || captured !== null || rel === FINISH_REL);
   advanceTurn(state, gotExtraTurn);
 
   return { moved: { color, tokenIdx, rel }, captured, winners: state.winners };
