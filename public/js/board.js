@@ -15,8 +15,13 @@ const TRACK = [
   [14,7],
   [14,6],[13,6],[12,6],[11,6],[10,6],[9,6],
   [8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
-  [7,0]
+  [7,0],[6,0]
 ];
+// NOTE: [6,0] was missing here for a while -- the ring only had 51 squares
+// instead of the required 52, and the path jumped [7,0] -> [6,1] which isn't
+// an adjacent step. That caused TRACK[51] to be undefined for any token
+// whose rel landed on that index, breaking its rendered position. [6,0] sits
+// between [7,0] and [6,1] and restores a fully continuous, valid 52-cell loop.
 
 const HOME_STRETCH = {
   red:    [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
